@@ -35,16 +35,49 @@ async function handleAnalyzeClick() {
     currentDoi = doi;
     showStatus(`✅ Đã tìm thấy DOI: ${doi}`, "success");
 
-    // 2. Fetch from backend
+    // 2. Check if paper already saved in database
+    showStatus("🔍 Kiểm tra database...", "loading");
+    const existsResponse = await fetch(
+      `http://localhost:8080/api/papers/exists?doi=${encodeURIComponent(doi)}`
+    );
+    const existsData = await existsResponse.json();
+
+    // 3. Fetch from backend
     showStatus("📡 Đang tải dữ liệu từ server...", "loading");
     const paperData = await fetchFromBackend(doi);
     currentPaperData = paperData;
 
-    // 3. Display results
+    // 4. Display results
     displayPaperInfo(paperData, doi);
-    showStatus("✅ Đã tải bài báo thành công!", "success");
 
-    saveButton.style.display = "block";
+    // 5. If already saved, load filtered info automatically
+    if (existsData.exists) {
+      showStatus("📊 Đang tải thông tin đã lọc...", "loading");
+      const filteredResponse = await fetch(
+        `http://localhost:8080/api/papers/filtered?doi=${encodeURIComponent(
+          doi
+        )}`
+      );
+      if (filteredResponse.ok) {
+        const filteredData = await filteredResponse.json();
+        displayFilteredInfo(filteredData);
+        showStatus("✅ Bài báo đã có trong database!", "success");
+        saveButton.innerHTML = "<span>✅</span><span>Đã lưu trước đó</span>";
+        saveButton.style.background =
+          "linear-gradient(135deg, #6c757d 0%, #5a6268 100%)";
+        saveButton.disabled = true;
+      } else {
+        showStatus("✅ Đã tải bài báo thành công!", "success");
+        saveButton.style.display = "block";
+      }
+    } else {
+      showStatus("✅ Đã tải bài báo thành công!", "success");
+      saveButton.style.display = "block";
+      saveButton.disabled = false;
+      saveButton.innerHTML = "<span>💾</span><span>Lưu và Lọc Metadata</span>";
+      saveButton.style.background =
+        "linear-gradient(135deg, #667eea 0%, #764ba2 100%)";
+    }
   } catch (error) {
     console.error("Error:", error);
     showStatus(`❌ Lỗi: ${error.message}`, "error");
@@ -203,94 +236,198 @@ function displayPaperInfo(data, doi) {
 }
 
 /**
- * Display filtered information
+ * Display filtered information with AI insights
  */
-function displayFilteredInfo(filtered) {
+function displayFilteredInfo(responseData) {
+  // Handle response wrapper {data, isNew, message}
+  const filtered = responseData.data || responseData;
+
   let html = `
-    <div class="metadata-section" style="border-left-color: #28a745; background: #d4edda;">
-      <h3 style="color: #28a745;">✅ Lọc Metadata</h3>
-      <p style="font-size: 12px; color: #155724; margin-top: 8px;">
-        <strong>Paper ID:</strong> ${filtered.paperId}<br>
-        <strong>Mô tả:</strong> ${filtered.tableDescription || "N/A"}
-      </p>
+    <div class="metadata-section" style="border-left-color: #667eea; background: #f8f9fa;">
+      <h3 style="color: #495057; font-size: 14px; margin-bottom: 5px;">Bài báo #${filtered.paperId}</h3>
+      <p style="font-size: 11px; color: #6c757d; margin: 0;">Phân tích Metadata</p>
     </div>
   `;
 
-  // Important fields from metadata
-  if (filtered.importantFields && filtered.importantFields.length > 0) {
-    html += `<div class="metadata-section">
-      <h3>⭐ Các trường quan trọng (Đã lọc qua Metadata)</h3>`;
+  // === QUALITY SCORE (Keep AI scoring but simplified) ===
+  if (filtered.qualityAssessment) {
+    const qa = filtered.qualityAssessment;
+    const scoreColor =
+      qa.overallScore >= 65
+        ? "#28a745"
+        : qa.overallScore >= 45
+        ? "#ffc107"
+        : "#dc3545";
 
-    filtered.importantFields.forEach((field) => {
+    html += `
+      <div class="metadata-section" style="border-left-color: ${scoreColor};">
+        <h3 style="font-size: 13px;">Đánh giá Chất lượng: ${qa.overallScore}/100</h3>
+        <div style="background: #e9ecef; height: 6px; border-radius: 3px; margin-top: 8px; overflow: hidden;">
+          <div style="background: ${scoreColor}; width: ${qa.overallScore}%; height: 100%;"></div>
+        </div>
+        <p style="font-size: 11px; color: #6c757d; margin-top: 5px;">${qa.scoreLabel}</p>
+      </div>
+    `;
+
+    // Impact Metrics (Real data)
+    if (qa.impactMetrics) {
+      const im = qa.impactMetrics;
       html += `
-        <div class="important-field">
-          <div class="field-name">${field.columnName}</div>
-          <div class="field-value">${field.value || "N/A"}</div>
-          <div class="field-description">${field.description}</div>
+        <div class="metadata-section">
+          <h3 style="font-size: 13px;">Chỉ số Trích dẫn</h3>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;">
+            <div style="background: #f8f9fa; padding: 8px; border-radius: 4px;">
+              <div style="font-size: 11px; color: #6c757d;">Tổng trích dẫn</div>
+              <div style="font-size: 16px; font-weight: bold; color: #495057;">${
+                im.citationCount
+              }</div>
+            </div>
+            <div style="background: #f8f9fa; padding: 8px; border-radius: 4px;">
+              <div style="font-size: 11px; color: #6c757d;">Trích dẫn/năm</div>
+              <div style="font-size: 16px; font-weight: bold; color: #495057;">${
+                im.citationsPerYear?.toFixed(1) || "0.0"
+              }</div>
+            </div>
+          </div>
+          <p style="font-size: 12px; margin-top: 8px; color: #495057;">
+            <strong>Xu hướng:</strong> ${im.citationTrend}
+            ${
+              im.isHighlyInfuential
+                ? '<span style="color: #28a745; margin-left: 5px;">• Ảnh hưởng cao</span>'
+                : ""
+            }
+          </p>
         </div>
       `;
-    });
+    }
 
-    html += `</div>`;
-  }
-
-  // Summary info
-  html += `
-    <div class="metadata-section">
-      <h3>📋 Tóm tắt</h3>
-      <div class="paper-meta">
-        <div class="meta-item">
-          <span class="meta-label">📅 Năm</span>
-          <span class="meta-value">${
-            filtered.publicationYear || filtered.publicationDate || "N/A"
-          }</span>
+    // Journal Quality (Real venue data)
+    if (qa.journalQuality && qa.journalQuality.venueName) {
+      const jq = qa.journalQuality;
+      html += `
+        <div class="metadata-section">
+          <h3 style="font-size: 13px;">Nơi xuất bản</h3>
+          <p style="font-size: 13px; margin-top: 5px; line-height: 1.6;">
+            <strong>${jq.venueName}</strong><br>
+            ${
+              jq.impactFactor
+                ? `Impact Factor: <strong>${jq.impactFactor}</strong><br>`
+                : ""
+            }
+            ${
+              jq.quartile && jq.quartile !== "Unknown"
+                ? `Quartile: <span style="background: #17a2b8; color: white; padding: 2px 6px; border-radius: 3px; font-size: 10px;">${jq.quartile}</span>`
+                : ""
+            }
+          </p>
         </div>
-        <div class="meta-item">
-          <span class="meta-label">📊 Trích dẫn</span>
-          <span class="meta-value">${filtered.citationCount || 0}</span>
+      `;
+    }
+
+    // Recency (Real publication date)
+    if (qa.recencyScore) {
+      const rs = qa.recencyScore;
+      html += `
+        <div class="metadata-section">
+          <h3 style="font-size: 13px;">Năm xuất bản</h3>
+          <p style="font-size: 13px; color: #495057;">
+            <strong>${rs.yearsSincePublication}</strong> năm trước
+            <span style="margin-left: 5px; color: #6c757d;">(${rs.freshnessLabel})</span>
+          </p>
         </div>
-      </div>
-  `;
-
-  if (filtered.publicationVenue) {
-    html += `<p style="margin-top: 10px; font-size: 12px;"><strong>📰 Xuất bản tại:</strong> ${filtered.publicationVenue}</p>`;
+      `;
+    }
   }
 
-  if (filtered.authors && filtered.authors.length > 0) {
-    html += `<p style="margin-top: 8px; font-size: 12px;"><strong>👥 Tác giả:</strong> ${filtered.authors.join(
-      ", "
-    )}</p>`;
-  }
-
-  if (filtered.researchFields && filtered.researchFields.length > 0) {
+  // === SUMMARY (Simplified, less "AI marketing") ===
+  if (
+    filtered.summary &&
+    filtered.summary.keyHighlights &&
+    filtered.summary.keyHighlights.length > 0
+  ) {
     html += `
-      <div style="margin-top: 10px;">
-        <strong style="font-size: 12px;">🔬 Lĩnh vực:</strong>
-        <div class="tags-container" style="margin-top: 6px;">
-          ${filtered.researchFields
-            .map((field) => `<span class="tag">${field}</span>`)
+      <div class="metadata-section">
+        <h3 style="font-size: 13px;">Điểm nổi bật</h3>
+        <ul style="margin: 8px 0 0 0; padding-left: 20px; font-size: 12px; line-height: 1.7;">
+          ${filtered.summary.keyHighlights
+            .map((h) => `<li style="margin-bottom: 5px;">${h}</li>`)
             .join("")}
+        </ul>
+      </div>
+    `;
+  }
+
+  // === RECOMMENDATIONS (Real logic-based) ===
+  if (filtered.recommendations && filtered.recommendations.length > 0) {
+    html += `
+      <div class="metadata-section" style="border-left-color: #17a2b8;">
+        <h3 style="font-size: 13px; color: #17a2b8;">Gợi ý đọc</h3>
+        <ul style="margin: 8px 0 0 0; padding-left: 20px; font-size: 12px; line-height: 1.7; color: #495057;">
+          ${filtered.recommendations
+            .map((r) => `<li style="margin-bottom: 5px;">${r}</li>`)
+            .join("")}
+        </ul>
+      </div>
+    `;
+  }
+
+  // === WARNINGS (Important notes) ===
+  if (filtered.warnings && filtered.warnings.length > 0) {
+    html += `
+      <div class="metadata-section" style="border-left-color: #ffc107; background: #fff9e6;">
+        <h3 style="font-size: 13px; color: #856404;">Lưu ý quan trọng</h3>
+        <ul style="margin: 8px 0 0 0; padding-left: 20px; font-size: 12px; line-height: 1.7; color: #856404;">
+          ${filtered.warnings
+            .map((w) => `<li style="margin-bottom: 5px;">${w}</li>`)
+            .join("")}
+        </ul>
+      </div>
+    `;
+  }
+
+  // Core paper info at bottom
+  if (filtered.coreInfo) {
+    const ci = filtered.coreInfo;
+    html += `
+      <div class="metadata-section" style="background: #f8f9fa;">
+        <h3 style="font-size: 13px;">Thông tin chi tiết</h3>
+        <div style="font-size: 12px; line-height: 1.8; color: #495057; margin-top: 8px;">
+          ${
+            ci.publicationDate
+              ? `<div><strong>Ngày xuất bản:</strong> ${ci.publicationDate}</div>`
+              : ""
+          }
+          ${
+            ci.venue
+              ? `<div><strong>Nơi xuất bản:</strong> ${ci.venue}</div>`
+              : ""
+          }
+          ${
+            ci.citationCount !== undefined
+              ? `<div><strong>Trích dẫn:</strong> ${ci.citationCount}</div>`
+              : ""
+          }
+          ${
+            ci.authors && ci.authors.length > 0
+              ? `<div><strong>Tác giả:</strong> ${ci.authors.join(", ")}</div>`
+              : ""
+          }
+          ${
+            ci.keywords && ci.keywords.length > 0
+              ? `<div><strong>Từ khóa:</strong> ${ci.keywords.join(", ")}</div>`
+              : ""
+          }
+          ${
+            ci.pdfUrl
+              ? `<div><strong>PDF:</strong> <a href="${ci.pdfUrl}" target="_blank" style="color: #17a2b8;">Có sẵn</a></div>`
+              : ""
+          }
         </div>
       </div>
     `;
   }
 
-  if (filtered.keywords && filtered.keywords.length > 0) {
-    html += `
-      <div style="margin-top: 10px;">
-        <strong style="font-size: 12px;">🏷️ Từ khóa:</strong>
-        <div class="tags-container" style="margin-top: 6px;">
-          ${filtered.keywords
-            .map((keyword) => `<span class="tag">${keyword}</span>`)
-            .join("")}
-        </div>
-      </div>
-    `;
-  }
-
-  html += `</div>`;
-
-  resultsEl.innerHTML = html + resultsEl.innerHTML;
+  resultsEl.innerHTML = html;
 }
 
 /**
@@ -380,7 +517,10 @@ async function findDoiOnPageAdvanced() {
       const doiRegex = /10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i;
       const bodyText = document.body.innerText;
       const match = bodyText.match(doiRegex);
-      if (match) return match[0];
+      if (match) {
+        // Remove trailing punctuation (., !, ?, etc)
+        return match[0].replace(/[.,;!?]+$/, "");
+      }
 
       return null;
     },
