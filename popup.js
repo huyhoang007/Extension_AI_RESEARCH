@@ -526,5 +526,55 @@ async function findDoiOnPageAdvanced() {
     },
   });
 
+  async function handleScholarSearch() {
+  const query = searchInput.value.trim();
+  if (!query) return;
+
+  showStatus("🔍 Đang tìm trên Google Scholar...", "loading");
+  
+  try {
+    // Gọi Backend của bạn
+    const response = await fetch(
+      `http://localhost:8080/api/search/scholar?query=${encodeURIComponent(query)}`
+    );
+    
+    if (!response.ok) throw new Error("Lỗi server");
+    
+    const papers = await response.json();
+    
+    // Hiển thị kết quả
+    let html = `<div class="search-results-header">Kết quả từ Google Scholar:</div>`;
+    
+    papers.forEach(p => {
+      html += `
+        <div class="search-result-card">
+          <div class="result-title">
+            <a href="${p.link}" target="_blank">${p.title}</a>
+          </div>
+          <div class="result-meta">
+            ${p.publication_info || "N/A"}
+            ${p.citation_count ? ` • 📊 ${p.citation_count} trích dẫn` : ""}
+          </div>
+          <div class="result-snippet">${p.snippet || ""}</div>
+          
+          <div class="result-actions">
+            ${p.pdf_link ? 
+              `<a href="${p.pdf_link}" class="btn-pdf" target="_blank">📄 Tải PDF</a>` : 
+              `<span class="no-pdf">Không có PDF</span>`
+            }
+            <button onclick="analyzeThisUrl('${p.link}')" class="btn-analyze">🔍 Phân tích</button>
+          </div>
+        </div>
+      `;
+    });
+    
+    resultsEl.innerHTML = html;
+    showStatus(`✅ Tìm thấy ${papers.length} bài báo`, "success");
+    
+  } catch (e) {
+    showStatus("❌ Lỗi tìm kiếm: " + e.message, "error");
+  }
+}
+
   return results[0].result;
 }
