@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html>
+
 <head>
   <meta charset="UTF-8">
   <title>Research Paper Reader - Pro</title>
@@ -9,7 +10,7 @@
       padding: 0;
       box-sizing: border-box;
     }
-    
+
     body {
       width: 600px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -119,7 +120,7 @@
       padding: 20px;
       border-radius: 12px;
       margin: 15px 0;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
     }
 
     .paper-title {
@@ -284,6 +285,7 @@
     }
   </style>
 </head>
+
 <body>
   <div class="header">
     <h1>📚 Đọc Bài Báo Nghiên Cứu</h1>
@@ -295,9 +297,18 @@
       <span>🔍</span>
       <span>Phân tích bài báo</span>
     </button>
-    
+    <div class="search-box" style="margin-bottom: 15px; display: flex; gap: 5px;">
+      <input type="text" id="searchInput" placeholder="Tìm bài báo (VD: AI in Healthcare)..."
+        style="flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 8px; outline: none;">
+      <button id="searchButton" style="width: auto; margin: 0; background: #667eea;">
+        <span>🔎</span>
+      </button>
+    </div>
+
+    <div id="searchResults" style="margin-bottom: 15px;"></div>
+
     <div id="status"></div>
-    
+
     <div id="results">
       <!-- Thông tin bài báo sẽ hiển thị ở đây -->
     </div>
@@ -310,4 +321,5 @@
 
   <script src="popup.js"></script>
 </body>
+
 </html>

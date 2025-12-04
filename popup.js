@@ -1,20 +1,59 @@
-// DOM Elements
+/**
+ * ============================================
+ * Paper Analysis Extension - Main Popup Script
+ * ============================================
+ * Tìm DOI từ trang web, lấy dữ liệu paper từ backend,
+ * hiển thị kết quả phân tích, và lưu paper vào database
+ */
+
+// ============================================
+// 1. DOM ELEMENTS & STATE VARIABLES
+// ============================================
+
 const analyzeButton = document.getElementById("analyzeButton");
 const saveButton = document.getElementById("saveButton");
 const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
 
+const searchButton = document.getElementById("searchButton");
+const searchInput = document.getElementById("searchInput");
+const searchResultsEl = document.getElementById("searchResults");
+
+// Lưu trữ dữ liệu của paper hiện tại
 let currentDoi = null;
 let currentPaperData = null;
 
-// Event Listeners
-document.addEventListener("DOMContentLoaded", () => {
-  analyzeButton.addEventListener("click", handleAnalyzeClick);
-  saveButton.addEventListener("click", handleSaveClick);
-});
+// ============================================
+// 2. INITIALIZATION
+// ============================================
 
 /**
- * Main analysis handler
+ * Khởi tạo khi popup load
+ * Gắn event listeners cho các button
+ */
+document.addEventListener("DOMContentLoaded", () => {
+  if (analyzeButton) analyzeButton.addEventListener("click", handleAnalyzeClick);
+  if (saveButton) saveButton.addEventListener("click", handleSaveClick);
+
+  if (searchButton) {
+    searchButton.addEventListener("click", handleScholarSearch);
+  }
+
+  // Thêm chức năng ấn Enter để tìm
+  if (searchInput) {
+    searchInput.addEventListener("keypress", (e) => {
+      if (e.key === "Enter") handleScholarSearch();
+    });
+  }
+});
+
+// ============================================
+// 3. MAIN HANDLERS
+// ============================================
+
+/**
+ * Xử lý nút "Phân tích bài báo"
+ * Flow: Tìm DOI → Kiểm tra database → Fetch dữ liệu từ backend → Hiển thị kết quả
  */
 async function handleAnalyzeClick() {
   analyzeButton.disabled = true;
@@ -25,7 +64,7 @@ async function handleAnalyzeClick() {
   saveButton.style.display = "none";
 
   try {
-    // 1. Find DOI
+    // Bước 1: Tìm DOI từ trang web hiện tại
     const doi = await findDoiOnPageAdvanced();
     if (!doi) {
       showStatus("❌ Không tìm thấy DOI trên trang này", "error");
@@ -35,23 +74,24 @@ async function handleAnalyzeClick() {
     currentDoi = doi;
     showStatus(`✅ Đã tìm thấy DOI: ${doi}`, "success");
 
-    // 2. Check if paper already saved in database
+    // Bước 2: Kiểm tra xem paper có trong database chưa
     showStatus("🔍 Kiểm tra database...", "loading");
     const existsResponse = await fetch(
       `http://localhost:8080/api/papers/exists?doi=${encodeURIComponent(doi)}`
     );
     const existsData = await existsResponse.json();
 
-    // 3. Fetch from backend
+    // Bước 3: Lấy dữ liệu từ backend (OpenAlex)
     showStatus("📡 Đang tải dữ liệu từ server...", "loading");
     const paperData = await fetchFromBackend(doi);
     currentPaperData = paperData;
 
-    // 4. Display results
+    // Bước 4: Hiển thị thông tin paper
     displayPaperInfo(paperData, doi);
 
-    // 5. If already saved, load filtered info automatically
+    // Bước 5: Xử lý logic sau khi có dữ liệu
     if (existsData.exists) {
+      // Paper đã có trong database - tải filtered info
       showStatus("📊 Đang tải thông tin đã lọc...", "loading");
       const filteredResponse = await fetch(
         `http://localhost:8080/api/papers/filtered?doi=${encodeURIComponent(
@@ -71,7 +111,8 @@ async function handleAnalyzeClick() {
         saveButton.style.display = "block";
       }
     } else {
-      showStatus("✅ Đã tải bài báo thành công!", "success");
+      // Paper chưa có - hiển thị nút save
+      showStatus("✅ Đã tải bài báo thành công! Nhấn nút 'Lưu' để lưu vào database", "success");
       saveButton.style.display = "block";
       saveButton.disabled = false;
       saveButton.innerHTML = "<span>💾</span><span>Lưu và Lọc Metadata</span>";
@@ -79,7 +120,7 @@ async function handleAnalyzeClick() {
         "linear-gradient(135deg, #667eea 0%, #764ba2 100%)";
     }
   } catch (error) {
-    console.error("Error:", error);
+    console.error("Error during analysis:", error);
     showStatus(`❌ Lỗi: ${error.message}`, "error");
   } finally {
     analyzeButton.disabled = false;
@@ -88,7 +129,8 @@ async function handleAnalyzeClick() {
 }
 
 /**
- * Save and filter handler
+ * Xử lý nút "Lưu và Lọc Metadata"
+ * Flow: Gọi API save → Lưu vào database → Lọc metadata bằng AI → Hiển thị kết quả
  */
 async function handleSaveClick() {
   if (!currentDoi) {
@@ -100,6 +142,7 @@ async function handleSaveClick() {
   saveButton.innerHTML = "<span>⏳</span><span>Đang xử lý...</span>";
 
   try {
+    // Gọi API save - paper sẽ được lưu vào database
     const response = await fetch(
       `http://localhost:8080/api/papers/save?doi=${currentDoi}`,
       {
@@ -112,9 +155,10 @@ async function handleSaveClick() {
       throw new Error(error.error || `HTTP ${response.status}`);
     }
 
+    // Lấy dữ liệu đã lọc (có AI analysis)
     const filtered = await response.json();
 
-    // Display filtered information
+    // Hiển thị thông tin đã lọc
     displayFilteredInfo(filtered);
 
     saveButton.innerHTML =
@@ -131,13 +175,115 @@ async function handleSaveClick() {
 }
 
 /**
- * Display paper information
+ * Xử lý nút "Tìm kiếm bài báo" trên Google Scholar
+ * Gọi API backend để search Google Scholar qua SerpAPI
+ */
+async function handleScholarSearch() {
+  const query = searchInput.value.trim();
+  
+  if (!query) {
+    showStatus("❌ Vui lòng nhập từ khóa tìm kiếm", "error");
+    return;
+  }
+
+  searchButton.disabled = true;
+  searchButton.innerHTML = "<span>⏳</span>";
+
+  showStatus(`🔍 Đang tìm kiếm: "${query}"...`, "loading");
+  searchResultsEl.innerHTML = "";
+
+  try {
+    // Gọi API search Google Scholar từ backend
+    const response = await fetch(
+      `http://localhost:8080/api/search/scholar?query=${encodeURIComponent(query)}&source=science_direct`
+    );
+
+    if (!response.ok) {
+      throw new Error(`Lỗi tìm kiếm: ${response.status}`);
+    }
+
+    const papers = await response.json();
+
+    // Kiểm tra xem có kết quả không
+    if (!papers || papers.length === 0) {
+      showStatus("❌ Không tìm thấy bài báo nào", "error");
+      searchResultsEl.innerHTML = `
+        <div class="metadata-section" style="text-align: center; color: #999;">
+          <p style="margin: 20px 0;">Không có kết quả cho: "<strong>${query}</strong>"</p>
+          <p style="font-size: 12px;">Thử tìm với từ khóa khác</p>
+        </div>
+      `;
+      return;
+    }
+
+    // Hiển thị kết quả
+    displayScholarResults(papers, query);
+    showStatus(`✅ Tìm thấy ${papers.length} bài báo`, "success");
+
+  } catch (error) {
+    console.error("Search error:", error);
+    showStatus(`❌ Lỗi tìm kiếm: ${error.message}`, "error");
+  } finally {
+    searchButton.disabled = false;
+    searchButton.innerHTML = "<span>🔎</span>";
+  }
+}
+
+// ============================================
+// 4. DISPLAY FUNCTIONS
+// ============================================
+
+/**
+ * Hiển thị kết quả tìm kiếm từ Google Scholar
+ * @param {Array} papers - Danh sách bài báo từ Scholar
+ * @param {string} query - Từ khóa tìm kiếm
+ */
+function displayScholarResults(papers, query) {
+  let html = `
+    <div class="metadata-section" style="background: #f8f9fa; border-left-color: #17a2b8;">
+      <h3 style="color: #17a2b8;">🔍 Kết quả từ Google Scholar</h3>
+      <p style="font-size: 12px; color: #666; margin-top: 5px;">
+        Tìm thấy <strong>${papers.length}</strong> bài báo về "<strong>${query}</strong>"
+      </p>
+    </div>
+  `;
+
+  // Hiển thị từng paper
+  papers.forEach((paper, index) => {
+    html += `
+      <div class="metadata-section" style="background: white; border-left-color: #17a2b8;">
+        <h4 style="font-size: 13px; color: #333; margin-bottom: 8px; line-height: 1.4;">
+          <strong>${index + 1}. ${paper.title || "Không có tiêu đề"}</strong>
+        </h4>
+        
+        <div style="font-size: 12px; color: #666; line-height: 1.8;">
+          ${paper.publication_info ? `<div>${paper.publication_info}</div>` : ""}
+          ${paper.snippet ? `<div style="margin-top: 5px; font-style: italic;">${paper.snippet}</div>` : ""}
+          ${paper.citation_count ? `<div style="margin-top: 5px;"><strong>Trích dẫn:</strong> ${paper.citation_count}</div>` : ""}
+        </div>
+        
+        <div style="margin-top: 10px; display: flex; gap: 8px;">
+          ${paper.link ? `<a href="${paper.link}" target="_blank" style="padding: 6px 12px; background: #17a2b8; color: white; text-decoration: none; border-radius: 4px; font-size: 11px;">🔗 Xem paper</a>` : ""}
+          ${paper.pdf_link ? `<a href="${paper.pdf_link}" target="_blank" style="padding: 6px 12px; background: #28a745; color: white; text-decoration: none; border-radius: 4px; font-size: 11px;">📄 Tải PDF</a>` : ""}
+        </div>
+      </div>
+    `;
+  });
+
+  searchResultsEl.innerHTML = html;
+}
+
+/**
+ * Hiển thị thông tin cơ bản của paper (từ OpenAlex)
+ * Bao gồm: Tiêu đề, tác giả, lĩnh vực, từ khóa, điểm nổi bật
  */
 function displayPaperInfo(data, doi) {
   let html = `
+    <!-- Card chứa thông tin cơ bản paper -->
     <div class="paper-card">
       <div class="paper-title">${data.title || "Không có tiêu đề"}</div>
       
+      <!-- Các metadata cơ bản: năm, trích dẫn, DOI, PDF -->
       <div class="paper-meta">
         <div class="meta-item">
           <span class="meta-label">📅 Năm</span>
@@ -161,7 +307,7 @@ function displayPaperInfo(data, doi) {
     </div>
   `;
 
-  // Authors
+  // Hiển thị danh sách tác giả
   if (data.authors && data.authors.length > 0) {
     const authorsText = data.authors
       .map((a) => `${a.firstName} ${a.lastName}`)
@@ -174,7 +320,7 @@ function displayPaperInfo(data, doi) {
     `;
   }
 
-  // Research Fields
+  // Hiển thị lĩnh vực nghiên cứu
   if (data.researchFields && data.researchFields.length > 0) {
     html += `
       <div class="metadata-section">
@@ -188,7 +334,7 @@ function displayPaperInfo(data, doi) {
     `;
   }
 
-  // Keywords
+  // Hiển thị từ khóa
   if (data.keywords && data.keywords.length > 0) {
     html += `
       <div class="metadata-section">
@@ -202,7 +348,7 @@ function displayPaperInfo(data, doi) {
     `;
   }
 
-  // Highlights (NEW)
+  // Hiển thị điểm nổi bật của paper
   if (data.highlights && data.highlights.length > 0) {
     html += `
       <div class="metadata-section" style="border-left-color: #f5576c;">
@@ -219,7 +365,7 @@ function displayPaperInfo(data, doi) {
     `;
   }
 
-  // Content Preview (NEW)
+  // Hiển thị tóm tắt nội dung
   if (data.contentPreview) {
     html += `
       <div class="metadata-section" style="border-left-color: #764ba2;">
@@ -231,35 +377,39 @@ function displayPaperInfo(data, doi) {
 
   resultsEl.innerHTML = html;
 
-  // Load citations asynchronously
+  // Tải danh sách các paper trích dẫn nó (async, không chặn)
   loadCitations(doi);
 }
 
 /**
- * Display filtered information with AI insights
+ * Hiển thị thông tin đã lọc bằng AI (sau khi save)
+ * Bao gồm: Đánh giá chất lượng, chỉ số tác động, khuyến nghị, cảnh báo
  */
 function displayFilteredInfo(responseData) {
-  // Handle response wrapper {data, isNew, message}
+  // Xử lý response có thể là wrapper {data, ...} hoặc direct data
   const filtered = responseData.data || responseData;
 
   let html = `
+    <!-- Header: Thông tin paper ID -->
     <div class="metadata-section" style="border-left-color: #667eea; background: #f8f9fa;">
       <h3 style="color: #495057; font-size: 14px; margin-bottom: 5px;">Bài báo #${filtered.paperId}</h3>
       <p style="font-size: 11px; color: #6c757d; margin: 0;">Phân tích Metadata</p>
     </div>
   `;
 
-  // === QUALITY SCORE (Keep AI scoring but simplified) ===
+  // ===== CHẤT LƯỢNG & ĐIỂM SỐ =====
   if (filtered.qualityAssessment) {
     const qa = filtered.qualityAssessment;
+    // Xác định màu dựa trên điểm số
     const scoreColor =
       qa.overallScore >= 65
-        ? "#28a745"
+        ? "#28a745" // Xanh lá - Tốt
         : qa.overallScore >= 45
-        ? "#ffc107"
-        : "#dc3545";
+        ? "#ffc107" // Vàng - Bình thường
+        : "#dc3545"; // Đỏ - Kém
 
     html += `
+      <!-- Thanh điểm chất lượng -->
       <div class="metadata-section" style="border-left-color: ${scoreColor};">
         <h3 style="font-size: 13px;">Đánh giá Chất lượng: ${qa.overallScore}/100</h3>
         <div style="background: #e9ecef; height: 6px; border-radius: 3px; margin-top: 8px; overflow: hidden;">
@@ -269,19 +419,21 @@ function displayFilteredInfo(responseData) {
       </div>
     `;
 
-    // Impact Metrics (Real data)
+    // ===== CHỈ SỐ TRÍCH DẪN (dữ liệu thực từ OpenAlex) =====
     if (qa.impactMetrics) {
       const im = qa.impactMetrics;
       html += `
         <div class="metadata-section">
           <h3 style="font-size: 13px;">Chỉ số Trích dẫn</h3>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;">
+            <!-- Tổng số trích dẫn -->
             <div style="background: #f8f9fa; padding: 8px; border-radius: 4px;">
               <div style="font-size: 11px; color: #6c757d;">Tổng trích dẫn</div>
               <div style="font-size: 16px; font-weight: bold; color: #495057;">${
                 im.citationCount
               }</div>
             </div>
+            <!-- Trích dẫn trung bình mỗi năm -->
             <div style="background: #f8f9fa; padding: 8px; border-radius: 4px;">
               <div style="font-size: 11px; color: #6c757d;">Trích dẫn/năm</div>
               <div style="font-size: 16px; font-weight: bold; color: #495057;">${
@@ -289,6 +441,7 @@ function displayFilteredInfo(responseData) {
               }</div>
             </div>
           </div>
+          <!-- Xu hướng trích dẫn -->
           <p style="font-size: 12px; margin-top: 8px; color: #495057;">
             <strong>Xu hướng:</strong> ${im.citationTrend}
             ${
@@ -301,7 +454,7 @@ function displayFilteredInfo(responseData) {
       `;
     }
 
-    // Journal Quality (Real venue data)
+    // ===== NƠI XUẤT BẢN (dữ liệu thực từ OpenAlex) =====
     if (qa.journalQuality && qa.journalQuality.venueName) {
       const jq = qa.journalQuality;
       html += `
@@ -324,7 +477,7 @@ function displayFilteredInfo(responseData) {
       `;
     }
 
-    // Recency (Real publication date)
+    // ===== NĂM XUẤT BẢN (dữ liệu thực) =====
     if (qa.recencyScore) {
       const rs = qa.recencyScore;
       html += `
@@ -339,7 +492,7 @@ function displayFilteredInfo(responseData) {
     }
   }
 
-  // === SUMMARY (Simplified, less "AI marketing") ===
+  // ===== ĐIỂM NỔI BẬT CHÍNH (từ AI analysis) =====
   if (
     filtered.summary &&
     filtered.summary.keyHighlights &&
@@ -347,7 +500,7 @@ function displayFilteredInfo(responseData) {
   ) {
     html += `
       <div class="metadata-section">
-        <h3 style="font-size: 13px;">Điểm nổi bật</h3>
+        <h3 style="font-size: 13px;">Điểm nổi bật chính</h3>
         <ul style="margin: 8px 0 0 0; padding-left: 20px; font-size: 12px; line-height: 1.7;">
           ${filtered.summary.keyHighlights
             .map((h) => `<li style="margin-bottom: 5px;">${h}</li>`)
@@ -357,7 +510,7 @@ function displayFilteredInfo(responseData) {
     `;
   }
 
-  // === RECOMMENDATIONS (Real logic-based) ===
+  // ===== GỢI Ý ĐỌC (logic-based recommendations) =====
   if (filtered.recommendations && filtered.recommendations.length > 0) {
     html += `
       <div class="metadata-section" style="border-left-color: #17a2b8;">
@@ -371,11 +524,11 @@ function displayFilteredInfo(responseData) {
     `;
   }
 
-  // === WARNINGS (Important notes) ===
+  // ===== CẢNH BÁO QUAN TRỌNG =====
   if (filtered.warnings && filtered.warnings.length > 0) {
     html += `
       <div class="metadata-section" style="border-left-color: #ffc107; background: #fff9e6;">
-        <h3 style="font-size: 13px; color: #856404;">Lưu ý quan trọng</h3>
+        <h3 style="font-size: 13px; color: #856404;">⚠️ Lưu ý quan trọng</h3>
         <ul style="margin: 8px 0 0 0; padding-left: 20px; font-size: 12px; line-height: 1.7; color: #856404;">
           ${filtered.warnings
             .map((w) => `<li style="margin-bottom: 5px;">${w}</li>`)
@@ -385,7 +538,7 @@ function displayFilteredInfo(responseData) {
     `;
   }
 
-  // Core paper info at bottom
+  // ===== THÔNG TIN CHI TIẾT CUỐI CÙNG =====
   if (filtered.coreInfo) {
     const ci = filtered.coreInfo;
     html += `
@@ -431,7 +584,8 @@ function displayFilteredInfo(responseData) {
 }
 
 /**
- * Load citations from backend
+ * Tải danh sách các paper trích dẫn paper hiện tại
+ * Giới hạn tối đa 10 trích dẫn để không quá cồng kềnh
  */
 async function loadCitations(doi) {
   try {
@@ -444,6 +598,7 @@ async function loadCitations(doi) {
 
     const data = await response.json();
 
+    // Nếu có dữ liệu trích dẫn, thêm vào kết quả hiển thị
     if (data.citations && data.citations.length > 0) {
       let html = `
         <div class="metadata-section">
@@ -451,9 +606,9 @@ async function loadCitations(doi) {
           <ul class="section-list">
       `;
 
+      // Duyệt qua từng trích dẫn (giới hạn 10 bài)
       data.citations.forEach((citation, index) => {
         if (citation.url && index < 10) {
-          // Limit to 10
           html += `
             <li>
               <a href="${citation.url}" target="_blank">
@@ -474,8 +629,14 @@ async function loadCitations(doi) {
   }
 }
 
+// ============================================
+// 5. API CALLS
+// ============================================
+
 /**
- * Fetch paper data from backend
+ * Lấy dữ liệu paper từ backend (OpenAlex API)
+ * @param {string} doi - DOI của paper
+ * @returns {Promise<Object>} - Dữ liệu paper từ OpenAlex
  */
 async function fetchFromBackend(doi) {
   const url = `http://localhost:8080/api/papers?doi=${encodeURIComponent(doi)}`;
@@ -488,8 +649,14 @@ async function fetchFromBackend(doi) {
   return await response.json();
 }
 
+// ============================================
+// 6. UTILITY FUNCTIONS
+// ============================================
+
 /**
- * Show status message
+ * Hiển thị thông báo trạng thái cho người dùng
+ * @param {string} message - Nội dung tin nhắn
+ * @param {string} type - Loại: 'loading', 'success', 'error'
  */
 function showStatus(message, type) {
   statusEl.textContent = message;
@@ -498,7 +665,9 @@ function showStatus(message, type) {
 }
 
 /**
- * Find DOI on page
+ * Tìm DOI trên trang web hiện tại
+ * Flow: Kiểm tra meta tags → Scan nội dung trang → Extract DOI bằng regex
+ * @returns {Promise<string|null>} - DOI nếu tìm được, null nếu không
  */
 async function findDoiOnPageAdvanced() {
   let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -506,19 +675,19 @@ async function findDoiOnPageAdvanced() {
   let results = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     function: () => {
-      // Check meta tags
+      // Cách 1: Kiểm tra meta tag "citation_doi"
       const metaDoi = document.querySelector('meta[name="citation_doi"]');
       if (metaDoi) return metaDoi.content;
 
+      // Cách 2: Kiểm tra meta tag "DC.Identifier"
       const metaDc = document.querySelector('meta[name="DC.Identifier"]');
       if (metaDc && metaDc.content.startsWith("10.")) return metaDc.content;
 
-      // Scan page content
+      // Cách 3: Scan toàn bộ nội dung trang tìm pattern DOI
       const doiRegex = /10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i;
       const bodyText = document.body.innerText;
       const match = bodyText.match(doiRegex);
       if (match) {
-        // Remove trailing punctuation (., !, ?, etc)
         return match[0].replace(/[.,;!?]+$/, "");
       }
 
@@ -526,55 +695,5 @@ async function findDoiOnPageAdvanced() {
     },
   });
 
-  async function handleScholarSearch() {
-  const query = searchInput.value.trim();
-  if (!query) return;
-
-  showStatus("🔍 Đang tìm trên Google Scholar...", "loading");
-  
-  try {
-    // Gọi Backend của bạn
-    const response = await fetch(
-      `http://localhost:8080/api/search/scholar?query=${encodeURIComponent(query)}`
-    );
-    
-    if (!response.ok) throw new Error("Lỗi server");
-    
-    const papers = await response.json();
-    
-    // Hiển thị kết quả
-    let html = `<div class="search-results-header">Kết quả từ Google Scholar:</div>`;
-    
-    papers.forEach(p => {
-      html += `
-        <div class="search-result-card">
-          <div class="result-title">
-            <a href="${p.link}" target="_blank">${p.title}</a>
-          </div>
-          <div class="result-meta">
-            ${p.publication_info || "N/A"}
-            ${p.citation_count ? ` • 📊 ${p.citation_count} trích dẫn` : ""}
-          </div>
-          <div class="result-snippet">${p.snippet || ""}</div>
-          
-          <div class="result-actions">
-            ${p.pdf_link ? 
-              `<a href="${p.pdf_link}" class="btn-pdf" target="_blank">📄 Tải PDF</a>` : 
-              `<span class="no-pdf">Không có PDF</span>`
-            }
-            <button onclick="analyzeThisUrl('${p.link}')" class="btn-analyze">🔍 Phân tích</button>
-          </div>
-        </div>
-      `;
-    });
-    
-    resultsEl.innerHTML = html;
-    showStatus(`✅ Tìm thấy ${papers.length} bài báo`, "success");
-    
-  } catch (e) {
-    showStatus("❌ Lỗi tìm kiếm: " + e.message, "error");
-  }
-}
-
-  return results[0].result;
+  return results[0] ? results[0].result : null;
 }
